@@ -7,6 +7,8 @@ molecules, fast enough to run on a laptop CPU.
 
 The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
 
+![AIMNet2 Calculator after an optimization](docs/screenshot.png)
+
 ## Features
 
 - **Tasks:** single point, geometry optimization, harmonic frequencies, and
@@ -35,6 +37,8 @@ The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
 - **Device:** CPU, CUDA, or automatic
 - Calculations run on a background thread; the dialog stays responsive
 
+![Frequencies tab](docs/frequencies.png)
+
 ## Supported elements
 
 H, B, C, N, O, F, Si, P, S, Cl, As, Se, Br, I. AIMNet2-Pd swaps As for Pd.
@@ -60,6 +64,10 @@ pip install "aimnet[ase]"
 
 The first calculation with each model downloads its weights (about 9 MB) to
 the AIMNet cache directory; later runs work offline.
+
+`aimnet` and orb-models 0.7.0 require different versions of
+`nvalchemi-toolkit-ops`, so the AIMNet2 and OrbMol Calculators cannot share
+one Python environment with these releases.
 
 ## Notes
 
