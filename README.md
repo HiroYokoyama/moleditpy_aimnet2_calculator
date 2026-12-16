@@ -1,5 +1,7 @@
 # AIMNet2 Calculator
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25275658.svg)](https://doi.org/10.5281/zenodo.25275658)
+
 A MoleditPy plugin for machine-learning potential calculations with
 [AIMNet2](https://github.com/isayevlab/aimnetcentral) through its ASE
 calculator: near-DFT (ωB97M-D3 / B97-3c) energies and forces for organic

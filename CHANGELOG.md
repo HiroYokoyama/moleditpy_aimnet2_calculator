@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 — 2026-12-16
+
+- Metadata release: added the Zenodo DOI badge to the README. No code or
+  behaviour changes.
+
 ## 0.1.1 — 2026-12-16
 
 - Metadata release: re-released so Zenodo archives the plugin and issues a
