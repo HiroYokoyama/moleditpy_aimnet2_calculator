@@ -1,0 +1,304 @@
+"""GUI tests: the dialog end to end on real PySide6 (offscreen).
+
+Most tests swap the model for ASE's EMT calculator so they run fast and
+offline; ``test_real_singlepoint`` uses the actual model weights.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from ase.calculators.emt import EMT
+from PySide6.QtWidgets import QMessageBox
+from rdkit import Chem
+from rdkit.Chem import AllChem
+
+import aimnet2_calculator as plugin
+from aimnet2_calculator import core, gui
+
+TIMEOUT = 120000
+
+
+class FakeContext:
+    def __init__(self, mol):
+        self.current_mol = mol
+        self._windows = {}
+        self.status_messages = []
+        self.menu = []
+        self.refreshed = 0
+        self.checkpoints = 0
+
+    def get_main_window(self):
+        return None
+
+    def get_window(self, name):
+        return self._windows.get(name)
+
+    def register_window(self, name, window):
+        self._windows[name] = window
+
+    def show_status_message(self, text, timeout=0):
+        self.status_messages.append(text)
+
+    def refresh_3d_view(self):
+        self.refreshed += 1
+
+    def push_undo_checkpoint(self):
+        self.checkpoints += 1
+
+    def add_menu_action(self, path, callback):
+        self.menu.append((path, callback))
+
+
+def _mol(smiles, seed=42):
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=seed)
+    return mol
+
+
+@pytest.fixture
+def emt(monkeypatch):
+    """Replace the model with EMT and record what was asked for."""
+    calls = []
+
+    def fake(key, *, charge, multiplicity, device="auto", **options):
+        calls.append(dict(key=key, charge=charge, multiplicity=multiplicity,
+                          device=device, **options))
+        return EMT()
+
+    monkeypatch.setattr(core, "make_calculator", fake)
+    return calls
+
+
+@pytest.fixture
+def warnings(monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: shown.append(a[2]))
+    return shown
+
+
+def _run(qtbot, dialog):
+    dialog._on_run()
+    assert dialog._worker is not None
+    worker = dialog._worker
+    with qtbot.waitSignal(worker.finished, timeout=TIMEOUT):
+        pass
+    qtbot.waitUntil(lambda: dialog._worker is None, timeout=5000)
+
+
+def _set_mode(dialog, mode):
+    dialog.combo_mode.setCurrentIndex(dialog.combo_mode.findData(mode))
+
+
+def test_dialog_lists_every_model_and_option(qtbot):
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    keys = [dialog.combo_model.itemData(i) for i in range(dialog.combo_model.count())]
+    assert keys == [m.key for m in core.MODELS]
+    assert dialog.combo_model.currentData() == core.DEFAULT_MODEL
+    for name, _label, choices, _tip in core.BACKEND_OPTIONS:
+        combo = dialog.backend_combos[name]
+        assert combo.count() == len(choices)
+    assert dialog.lbl_model_note.text()
+    _set_mode(dialog, "singlepoint")
+    assert not dialog.grp_opt.isEnabled()
+    _set_mode(dialog, "optimization")
+    assert dialog.grp_opt.isEnabled()
+    dialog.chk_auto_charge.setChecked(False)
+    assert dialog.spin_charge.isEnabled()
+
+
+def test_singlepoint_with_stub(qtbot, emt, warnings):
+    ctx = FakeContext(_mol("O"))
+    dialog = gui.CalculatorDialog(ctx)
+    qtbot.addWidget(dialog)
+    dialog.backend_combos["member"].setCurrentIndex(
+        dialog.backend_combos["member"].findData("ensemble"))
+    _run(qtbot, dialog)
+    assert emt[0]["key"] == "aimnet2" and emt[0]["member"] == "ensemble"
+    assert "Energy:" in dialog.txt_summary.toPlainText()
+    assert dialog.tbl_atoms.rowCount() == 3
+    assert dialog.tbl_atoms.item(0, 1).text() == "O"
+    assert dialog.lbl_status.text() == "Done."
+    assert ctx.checkpoints == 0  # a single point never moves atoms
+    assert not warnings
+
+
+def test_optimization_writes_coordinates_back(qtbot, emt, warnings):
+    mol = _mol("O")
+    before = mol.GetConformer().GetPositions().copy()
+    ctx = FakeContext(mol)
+    dialog = gui.CalculatorDialog(ctx)
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "optimization")
+    dialog.spin_fmax.setValue(0.05)
+    _run(qtbot, dialog)
+    assert dialog.tbl_steps.rowCount() > 1
+    assert "converged" in dialog.txt_summary.toPlainText()
+    after = mol.GetConformer().GetPositions()
+    assert abs(after - before).max() > 1e-3
+    assert ctx.checkpoints == 1 and ctx.refreshed == 1
+    assert ctx.status_messages and "Coordinates updated" in dialog.lbl_status.text()
+    assert not warnings
+
+
+def test_optimization_discarded_when_molecule_changes(qtbot, emt, warnings):
+    mol = _mol("O")
+    ctx = FakeContext(mol)
+    dialog = gui.CalculatorDialog(ctx)
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "optimization")
+    dialog._on_run()
+    ctx.current_mol = _mol("CC")  # user loads another molecule meanwhile
+    with qtbot.waitSignal(dialog._worker.finished, timeout=TIMEOUT):
+        pass
+    qtbot.waitUntil(lambda: dialog._worker is None, timeout=5000)
+    assert ctx.checkpoints == 0
+    assert warnings and "discarded" in warnings[0]
+
+
+def test_opt_freq_fills_frequency_table(qtbot, emt, warnings):
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "opt_freq")
+    dialog.spin_fmax.setValue(0.001)
+    _run(qtbot, dialog)
+    assert dialog.tbl_freq.rowCount() == 3
+    text = dialog.txt_summary.toPlainText()
+    assert "Frequencies: 3 modes" in text and "Optimization:" in text
+
+
+def test_frequencies_warn_away_from_minimum(qtbot, emt, warnings):
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "frequencies")
+    _run(qtbot, dialog)
+    assert "not a stationary point" in dialog.txt_summary.toPlainText()
+
+
+def test_open_shell_switches_to_nse(qtbot, emt, warnings):
+    dialog = gui.CalculatorDialog(FakeContext(_mol("[CH3]")))
+    qtbot.addWidget(dialog)
+    _run(qtbot, dialog)
+    assert emt[0]["key"] == "aimnet2-nse" and emt[0]["multiplicity"] == 2
+    assert dialog.spin_multiplicity.value() == 2
+    assert "switched" in dialog.log_text.toPlainText()
+
+
+def test_manual_charge_is_used(qtbot, emt, warnings):
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    dialog.chk_auto_charge.setChecked(False)
+    dialog.spin_charge.setValue(-2)
+    _run(qtbot, dialog)
+    assert emt[0]["charge"] == -2
+
+
+@pytest.mark.parametrize("mol, expected", [
+    (None, "No molecule"),
+    (Chem.MolFromSmiles("CCO"), "no 3D"),
+    ("iron", "does not support"),
+])
+def test_invalid_input_warns(qtbot, emt, warnings, mol, expected):
+    if mol == "iron":
+        mol = Chem.MolFromSmiles("[Fe]")
+        conf = Chem.Conformer(1)
+        mol.AddConformer(conf)
+    dialog = gui.CalculatorDialog(FakeContext(mol))
+    qtbot.addWidget(dialog)
+    dialog._on_run()
+    assert dialog._worker is None and not emt
+    assert expected in warnings[0]
+
+
+def test_corrupt_molecule_reports_critical(qtbot, emt, warnings, monkeypatch):
+    def boom(mol):
+        raise RuntimeError("bad molecule")
+
+    monkeypatch.setattr(core, "extract_numbers_positions", boom)
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    dialog._on_run()
+    assert "Failed to read molecule" in warnings[0]
+
+
+def test_missing_backend_reports_install_hint(qtbot, warnings, monkeypatch):
+    def missing(*a, **k):
+        raise ImportError("No module named 'aimnet'")
+
+    monkeypatch.setattr(core, "make_calculator", missing)
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    _run(qtbot, dialog)
+    assert core.INSTALL_HINT in warnings[0]
+    assert dialog.lbl_status.text().startswith("Stopped: Missing dependency")
+
+
+def test_cancel_and_close(qtbot, monkeypatch, warnings):
+    import time
+
+    class SlowEMT(EMT):
+        def calculate(self, *a, **k):
+            time.sleep(0.05)
+            super().calculate(*a, **k)
+
+    monkeypatch.setattr(core, "make_calculator", lambda *a, **k: SlowEMT())
+    ctx = FakeContext(_mol("CCO"))
+    dialog = gui.CalculatorDialog(ctx)
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "optimization")
+    dialog.spin_fmax.setValue(1e-4)
+    dialog._on_run()
+    ctx.register_window("main_panel", dialog)
+
+    # Refusing to close keeps the window and the run.
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: QMessageBox.StandardButton.No)
+    dialog.done(0)
+    assert dialog._worker is not None and ctx.get_window("main_panel") is dialog
+
+    # Agreeing cancels and waits for the worker.
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: QMessageBox.StandardButton.Yes)
+    worker = dialog._worker
+    dialog.done(0)
+    assert not worker.isRunning()
+    assert ctx.get_window("main_panel") is None
+    assert ctx.checkpoints == 0
+    assert not warnings  # cancel is not reported as an error
+
+
+def test_plugin_entry_points(qtbot, monkeypatch, warnings):
+    ctx = FakeContext(_mol("O"))
+    plugin.initialize(ctx)
+    assert ctx.menu and ctx.menu[0][0] == "Extensions/AIMNet2 Calculator..."
+    ctx.menu[0][1]()
+    dialog = ctx.get_window("main_panel")
+    assert isinstance(dialog, gui.CalculatorDialog)
+    qtbot.addWidget(dialog)
+    plugin.run(object())  # legacy entry raises the same window
+    assert ctx.get_window("main_panel") is dialog
+
+    empty = FakeContext(None)
+    plugin.run_plugin(empty)
+    assert "No molecule" in warnings[0]
+
+
+def test_metadata():
+    assert plugin.PLUGIN_NAME == gui.PLUGIN_NAME
+    assert plugin.PLUGIN_VERSION
+    assert "aimnet" in plugin.PLUGIN_DEPENDENCIES
+
+
+@pytest.mark.real_model
+def test_real_singlepoint(qtbot, warnings):
+    pytest.importorskip("aimnet")
+    dialog = gui.CalculatorDialog(FakeContext(_mol("CO")))
+    qtbot.addWidget(dialog)
+    _run(qtbot, dialog)
+    if warnings and ("download" in warnings[0].lower() or "connect" in warnings[0].lower()):
+        pytest.skip("model download failed")
+    assert not warnings
+    assert dialog.tbl_atoms.item(0, 2).text() != "-"  # AIMNet2 gives charges

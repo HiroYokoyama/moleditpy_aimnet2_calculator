@@ -1,0 +1,17 @@
+{
+  "source": "aimnet2_calculator/__init__.py",
+  "title": "AIMNet2 Calculator",
+  "package": "aimnet2_calculator",
+  "archive": "aimnet2_calculator_{version}.zip",
+  "assets": [
+    "aimnet2_calculator_{version}.zip"
+  ],
+  "include": [
+    "README.md",
+    "LICENSE"
+  ],
+  "exclude": [
+    "*/__pycache__/*",
+    "*/.git/*"
+  ]
+}
