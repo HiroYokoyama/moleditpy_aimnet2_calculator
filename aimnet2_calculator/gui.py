@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -33,6 +34,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import core
+from .plots import ConvergencePlot
+from .summary import SummaryPanel, SummaryRow
+from .vibrations import VibrationPanel
 from .worker import CalculationWorker
 
 logger = logging.getLogger(__name__)
@@ -54,8 +58,8 @@ class CalculatorDialog(QDialog):
         super().__init__(parent)
         self.context = context
         self.setWindowTitle(PLUGIN_NAME)
-        self.setMinimumSize(580, 680)
-        self.resize(660, 780)
+        self.setMinimumSize(600, 720)
+        self.resize(720, 900)
         self._worker: CalculationWorker | None = None
         self._symbols: list[str] = []
         self._run_mol = None
@@ -149,19 +153,22 @@ class CalculatorDialog(QDialog):
         self.grp_opt = grp_opt
         root.addWidget(grp_opt)
 
-        self.txt_summary = QPlainTextEdit()
-        self.txt_summary.setReadOnly(True)
-        self.txt_summary.setMaximumHeight(160)
-        self.txt_summary.setPlaceholderText("Results will appear here...")
-        root.addWidget(self.txt_summary)
+        self.summary = SummaryPanel()
+        root.addWidget(self.summary)
 
         self.tabs = QTabWidget()
+        self.conv_plot = ConvergencePlot()
         self.tbl_steps = self._make_table(["Step", "Energy (eV)", "Fmax (eV/A)"])
-        self.tabs.addTab(self.tbl_steps, "Optimization")
+        self.opt_tab = QSplitter(Qt.Orientation.Vertical)
+        self.opt_tab.addWidget(self.conv_plot)
+        self.opt_tab.addWidget(self.tbl_steps)
+        self.opt_tab.setStretchFactor(0, 3)
+        self.opt_tab.setStretchFactor(1, 1)
+        self.tabs.addTab(self.opt_tab, "Optimization")
         self.tbl_atoms = self._make_table(["#", "Element", "Charge (e)", "|F| (eV/A)"])
         self.tabs.addTab(self.tbl_atoms, "Atoms")
-        self.tbl_freq = self._make_table(["Mode", "Frequency (cm-1)"])
-        self.tabs.addTab(self.tbl_freq, "Frequencies")
+        self.vibrations = VibrationPanel(self.context)
+        self.tabs.addTab(self.vibrations, "Vibrations")
         self.log_text = QPlainTextEdit()
         self.log_text.setReadOnly(True)
         self.log_text.setMaximumBlockCount(5000)
@@ -268,6 +275,8 @@ class CalculatorDialog(QDialog):
     def _on_run(self):
         if self._worker is not None:
             return
+        # Put the editor's coordinates back before reading them.
+        self.vibrations.stop()
         mol = self.context.current_mol
         try:
             numbers, positions = core.extract_numbers_positions(mol)
@@ -285,9 +294,11 @@ class CalculatorDialog(QDialog):
 
         self._symbols = [core.element_symbol(z) for z in numbers]
         self._run_mol = mol
-        for table in (self.tbl_steps, self.tbl_atoms, self.tbl_freq):
+        for table in (self.tbl_steps, self.tbl_atoms):
             table.setRowCount(0)
-        self.txt_summary.clear()
+        self.vibrations.clear()
+        self.conv_plot.reset(settings["fmax"])
+        self.summary.clear("Running...")
         self.log_text.clear()
         for note in notes:
             self._append_log(note)
@@ -301,7 +312,7 @@ class CalculatorDialog(QDialog):
         self._update_enabled()
         self.lbl_status.setText("Running...")
         if settings["mode"] in ("optimization", "opt_freq"):
-            self.tabs.setCurrentWidget(self.tbl_steps)
+            self.tabs.setCurrentWidget(self.opt_tab)
         self._worker.start()
 
     def _on_cancel(self):
@@ -317,6 +328,7 @@ class CalculatorDialog(QDialog):
         self.tbl_steps.setItem(row, 1, QTableWidgetItem(f"{energy:.6f}"))
         self.tbl_steps.setItem(row, 2, QTableWidgetItem(f"{fmax:.4f}"))
         self.tbl_steps.scrollToBottom()
+        self.conv_plot.add_point(step, energy, fmax)
         self.lbl_status.setText(f"Step {step}  |  E = {energy:.6f} eV  |  Fmax = {fmax:.4f} eV/A")
 
     def _worker_stopped(self):
@@ -324,7 +336,10 @@ class CalculatorDialog(QDialog):
         self._update_enabled()
 
     def _on_failed(self, message: str):
-        self.lbl_status.setText(f"Stopped: {message.splitlines()[0] if message else ''}")
+        first = message.splitlines()[0] if message else ""
+        self.lbl_status.setText(f"Stopped: {first}")
+        self.summary.clear(f"Stopped: {first}" if first else "Stopped.",
+                           "warn" if message == "Cancelled by user." else "bad")
         self._append_log(message)
         if message != "Cancelled by user.":
             QMessageBox.warning(self, PLUGIN_NAME, message)
@@ -333,43 +348,57 @@ class CalculatorDialog(QDialog):
     # Results
     # ------------------------------------------------------------------
 
-    def format_summary(self, r: dict) -> str:
-        options = "".join(f", {k} {v}" for k, v in (r.get("backend_options") or {}).items())
-        lines = [
-            f"Model: {r.get('model')}{options}   charge {r.get('charge', 0):+d}, "
-            f"multiplicity {r.get('multiplicity', 1)}",
-            f"Energy: {r['energy_ev']:.6f} eV  ({r['energy_hartree']:.8f} Eh, "
-            f"{r['energy_kcal_mol']:.3f} kcal/mol)",
-            f"Max force: {r['max_force_ev_per_angstrom']:.4f} eV/A   "
-            f"RMS force: {r['rms_force_ev_per_angstrom']:.4f} eV/A",
+    @staticmethod
+    def summary_rows(r: dict):
+        """The headline and rows shown in the summary panel."""
+        headline = SummaryRow(
+            "Energy", f"{r['energy_ev']:.6f} eV",
+            f"{r['energy_hartree']:.8f} Eh, {r['energy_kcal_mol']:.3f} kcal/mol")
+        options = ", ".join(f"{k} {v}" for k, v in (r.get("backend_options") or {}).items())
+        rows = [
+            SummaryRow("Model", str(r.get("model")), options),
+            SummaryRow("Charge / mult.", f"{r.get('charge', 0):+d} / {r.get('multiplicity', 1)}"),
+            SummaryRow("Max force", f"{r['max_force_ev_per_angstrom']:.4f} eV/A"),
+            SummaryRow("RMS force", f"{r['rms_force_ev_per_angstrom']:.4f} eV/A"),
         ]
         if r.get("dipole_magnitude_debye") is not None:
-            lines.append(f"Dipole (charges, about COM): {r['dipole_magnitude_debye']:.3f} D")
+            rows.append(SummaryRow("Dipole", f"{r['dipole_magnitude_debye']:.3f} D",
+                                   "from charges"))
         if "converged" in r:
-            lines.append(
-                f"Optimization: {'converged' if r['converged'] else 'NOT converged'} "
-                f"in {r['steps']} steps ({r.get('optimizer')})"
-            )
+            rows.append(SummaryRow(
+                "Optimization",
+                f"{'converged' if r['converged'] else 'NOT converged'} in {r['steps']} steps",
+                str(r.get("optimizer") or ""), "good" if r["converged"] else "warn"))
         if "frequencies_cm1" in r:
-            lines.append(
-                f"Frequencies: {len(r['frequencies_cm1'])} modes, "
-                f"{r['n_imaginary']} imaginary; ZPE {r['zpe_kcal_mol']:.3f} kcal/mol "
-                f"({r.get('hessian_method')} Hessian)"
-            )
+            n_imag = r["n_imaginary"]
+            rows.append(SummaryRow(
+                "Frequencies", f"{len(r['frequencies_cm1'])} modes, {n_imag} imaginary",
+                f"{r.get('hessian_method')} Hessian", "warn" if n_imag else "good"))
+            rows.append(SummaryRow("ZPE", f"{r['zpe_kcal_mol']:.3f} kcal/mol"))
             if not r.get("stationary", True):
-                lines.append("Warning: not a stationary point (forces > 0.05 eV/A); "
-                             "optimize first for meaningful frequencies.")
-        return "\n".join(lines)
+                rows.append(SummaryRow(
+                    "Warning", "not a stationary point",
+                    "forces > 0.05 eV/A; optimize first for meaningful frequencies", "bad"))
+        return headline, rows
+
+    def format_summary(self, r: dict) -> str:
+        headline, rows = self.summary_rows(r)
+        return "\n".join([headline.text()] + [row.text() for row in rows])
 
     def _on_result(self, r: dict):
-        self.txt_summary.setPlainText(self.format_summary(r))
+        self.summary.set_result(*self.summary_rows(r))
         self._fill_atoms(r)
-        if "frequencies_cm1" in r:
-            self._fill_frequencies(r)
-            self.tabs.setCurrentWidget(self.tbl_freq)
+        applied = True
         if "converged" in r:
-            if not self._apply_positions(r["positions"]):
-                return
+            applied = self._apply_positions(r["positions"])
+        if "frequencies_cm1" in r:
+            self.vibrations.set_modes(
+                r["frequencies_cm1"], r.get("normal_modes") or [], r.get("positions"),
+                self._run_mol, r.get("ir_intensities_km_mol"))
+            self.tabs.setCurrentWidget(self.vibrations)
+        if not applied:
+            return
+        if "converged" in r:
             msg = (f"Optimization {'converged' if r['converged'] else 'stopped (not converged)'}"
                    f" in {r['steps']} steps. Coordinates updated.")
             self.lbl_status.setText(msg)
@@ -388,14 +417,6 @@ class CalculatorDialog(QDialog):
             self.tbl_atoms.setItem(i, 1, QTableWidgetItem(sym))
             self.tbl_atoms.setItem(i, 2, QTableWidgetItem(q))
             self.tbl_atoms.setItem(i, 3, QTableWidgetItem(f"{math.sqrt(sum(c * c for c in f)):.4f}"))
-
-    def _fill_frequencies(self, r: dict):
-        freqs = r["frequencies_cm1"]
-        self.tbl_freq.setRowCount(len(freqs))
-        for i, f in enumerate(freqs):
-            self.tbl_freq.setItem(i, 0, QTableWidgetItem(str(i + 1)))
-            text = f"{abs(f):.1f}i" if f < 0 else f"{f:.1f}"
-            self.tbl_freq.setItem(i, 1, QTableWidgetItem(text))
 
     def _apply_positions(self, new_positions) -> bool:
         """Write optimized coordinates back, as the xTB Optimizer does."""
@@ -449,5 +470,6 @@ class CalculatorDialog(QDialog):
         """Every close route (Close, Esc, window X) arrives here."""
         if not self._may_close():
             return
+        self.vibrations.shutdown()
         self.context.register_window("main_panel", None)
         super().done(result)

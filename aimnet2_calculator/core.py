@@ -207,6 +207,8 @@ def check_model(key: str, numbers, charge: int, multiplicity: int) -> tuple[str,
 HARTREE_TO_EV = 27.211386245988
 EV_TO_KCAL_MOL = 23.060547830619
 DEBYE_PER_E_ANGSTROM = 4.80320471
+# |d(mu)/dQ|^2 in e^2/amu -> IR intensity in km/mol
+KM_MOL_PER_E2_AMU = 974.88
 
 OPTIMIZERS = ("LBFGS", "BFGS", "FIRE")
 
@@ -475,6 +477,49 @@ def harmonic_frequencies(hessian, positions, masses) -> dict:
     }
 
 
+def _dipole_e_angstrom(atoms, origin):
+    """Point-charge dipole (e*A) from the model's atomic charges, or None."""
+    atoms.get_potential_energy()
+    charges = (atoms.calc.results or {}).get("charges") if atoms.calc else None
+    if charges is None:
+        return None
+    q = np.asarray(charges, dtype=float).reshape(-1)
+    if q.shape[0] != len(atoms):
+        return None
+    return (q[:, None] * (atoms.positions - origin)).sum(axis=0)
+
+
+def ir_intensities(atoms, modes, step=0.01, should_stop=None):
+    """Approximate IR intensities (km/mol) from charge-model dipoles.
+
+    For each normal mode the point-charge dipole is evaluated at +/- ``step``
+    A along the (unit, Cartesian) mode; its derivative with respect to the
+    mass-weighted normal coordinate gives the intensity in the double
+    harmonic approximation.  Returns None when the model gives no charges.
+    """
+    masses = _masses(atoms)
+    rest = atoms.get_positions().copy()
+    origin = (rest * masses[:, None]).sum(axis=0) / masses.sum()
+    out = []
+    try:
+        for mode in np.asarray(modes, dtype=float):
+            if should_stop is not None and should_stop():
+                raise CalculationCancelled()
+            reduced_mass = float((masses[:, None] * mode ** 2).sum())
+            dip = []
+            for sign in (1.0, -1.0):
+                atoms.set_positions(rest + sign * step * mode)
+                mu = _dipole_e_angstrom(atoms, origin)
+                if mu is None:
+                    return None
+                dip.append(mu)
+            dmu_dq = (dip[0] - dip[1]) / (2 * step) / math.sqrt(reduced_mass)
+            out.append(float(KM_MOL_PER_E2_AMU * (dmu_dq ** 2).sum()))
+    finally:
+        atoms.set_positions(rest)
+    return out
+
+
 def run_frequencies(numbers, positions, calc, *, charge=0, multiplicity=1,
                     delta=0.005, should_stop=None, prefer_analytic=True) -> dict:
     """Harmonic frequencies at the given geometry.
@@ -497,6 +542,10 @@ def run_frequencies(numbers, positions, calc, *, charge=0, multiplicity=1,
     if hessian is None:
         hessian = _numerical_hessian(atoms, delta, should_stop)
     result.update(harmonic_frequencies(hessian, atoms.get_positions(), _masses(atoms)))
+    result["ir_intensities_km_mol"] = None
+    if result["charges"] is not None and result["normal_modes"]:
+        result["ir_intensities_km_mol"] = ir_intensities(
+            atoms, result["normal_modes"], should_stop=should_stop)
     result.update({
         "mode": "frequencies",
         "charge": charge,

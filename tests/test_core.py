@@ -331,6 +331,50 @@ def test_frequency_cancel():
         core.run_frequencies(*H2O, EMT(), prefer_analytic=False, should_stop=lambda: True)
 
 
+class FixedChargeEMT(EMT):
+    """EMT that also reports fixed atomic charges, like a charge model."""
+
+    implemented_properties = list(EMT.implemented_properties) + ["charges"]
+
+    def __init__(self, charges):
+        super().__init__()
+        self.fixed = np.asarray(charges, dtype=float)
+
+    def calculate(self, *args, **kwargs):
+        super().calculate(*args, **kwargs)
+        self.results["charges"] = self.fixed.copy()
+
+
+def test_ir_intensities_match_fixed_charges():
+    q = np.array([-0.8, 0.4, 0.4])
+    r = core.run_frequencies(*H2O, FixedChargeEMT(q))
+    ints = r["ir_intensities_km_mol"]
+    assert ints is not None and len(ints) == len(r["frequencies_cm1"])
+    masses = core._masses(core.build_atoms(*H2O))
+    for mode, value in zip(np.asarray(r["normal_modes"]), ints):
+        # Fixed charges: the dipole is linear in the displacement.
+        dmu = (q[:, None] * mode).sum(axis=0)
+        mu = float((masses[:, None] * mode ** 2).sum())
+        assert value == pytest.approx(core.KM_MOL_PER_E2_AMU * dmu @ dmu / mu, rel=1e-4)
+
+
+def test_ir_intensities_need_charges():
+    r = core.run_frequencies(*H2O, EMT())
+    assert r["ir_intensities_km_mol"] is None
+    atoms = core.build_atoms(*H2O)
+    atoms.calc = FixedChargeEMT([0.1, -0.1])  # wrong length: ignored
+    assert core.ir_intensities(atoms, np.eye(9)[:1].reshape(1, 3, 3)) is None
+
+
+def test_ir_intensities_cancel_and_restore_positions():
+    atoms = core.build_atoms(*H2O)
+    atoms.calc = FixedChargeEMT([-0.8, 0.4, 0.4])
+    before = atoms.get_positions().copy()
+    with pytest.raises(core.CalculationCancelled):
+        core.ir_intensities(atoms, np.ones((1, 3, 3)), should_stop=lambda: True)
+    assert np.allclose(atoms.get_positions(), before)
+
+
 def test_element_symbol():
     assert core.element_symbol(6) == "C"
     assert core.element_symbol(0) == "0"

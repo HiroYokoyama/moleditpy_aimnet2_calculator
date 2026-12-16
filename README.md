@@ -25,19 +25,26 @@ The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
 - **Properties:** total energy (eV, Hartree, kcal/mol), forces (max / RMS),
   atomic partial charges and the dipole from them, frequencies with
   imaginary modes marked and the zero-point energy
-- **Optimization:** LBFGS, BFGS or FIRE (ASE), with a live step table and
-  Cancel; optimized coordinates go back to the editor with an undo
-  checkpoint
+- **Optimization:** LBFGS, BFGS or FIRE (ASE), with a live graph of the
+  energy and the largest force per step, a step table, and Cancel;
+  optimized coordinates go back to the editor with an undo checkpoint
 - **Frequencies:** analytic Hessian from AIMNet2, with translations and
   rotations projected out
+- **Vibrations:** pick a mode to see its displacement arrows in the 3D view,
+  or press Play to animate it; the editor's coordinates are put back when it
+  stops. The modes are also drawn as a stick spectrum with approximate IR
+  intensities from AIMNet2's atomic charges (point-charge dipole
+  derivatives), a qualitative guide rather than a DFT IR spectrum
 - **Charge / spin:** read from the molecule (RDKit formal charge and radical
   electrons) or set by hand. An open-shell molecule run with the default
   model switches to AIMNet2-NSE automatically; the other closed-shell models
   refuse it rather than silently computing it as closed shell
 - **Device:** CPU, CUDA, or automatic
+- **Summary:** the energy on top and the other results in a labelled grid,
+  with warnings highlighted and a Copy button for plain text
 - Calculations run on a background thread; the dialog stays responsive
 
-![Frequencies tab](docs/frequencies.png)
+![Vibrations tab](docs/frequencies.png)
 
 ## Supported elements
 
