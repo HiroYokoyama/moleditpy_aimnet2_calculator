@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3 — 2026-12-16
+
+- Fixed frequencies of nearly linear molecules losing a bending mode.
+- Impossible charge / multiplicity pairs are refused before the
+  calculation starts.
+- Cancel during model loading now stops the run.
+- Citation section asks for the AIMNet2 paper along with this
+  plugin's DOI.
+
 ## 0.1.2 — 2026-12-16
 
 - Metadata release: added the Zenodo DOI badge to the README. No code or
