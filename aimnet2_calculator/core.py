@@ -197,6 +197,7 @@ def check_model(key: str, numbers, charge: int, multiplicity: int) -> tuple[str,
             f"{spec.label} does not support: {', '.join(element_symbol(z) for z in unsupported)}.\n"
             f"Supported: {', '.join(element_symbol(z) for z in sorted(spec.elements))}."
         )
+    check_spin_state(numbers, charge, multiplicity)
     return spec.key, notes
 
 
@@ -221,6 +222,23 @@ def element_symbol(z: int) -> str:
     from ase.data import chemical_symbols
 
     return chemical_symbols[z] if 0 < z < len(chemical_symbols) else str(z)
+
+
+def check_spin_state(numbers, charge: int, multiplicity: int) -> None:
+    """Refuse a charge / multiplicity pair no molecule can have.
+
+    A manually entered pair is otherwise handed to the model as it is,
+    and the model returns an energy for it without complaint.  Same check
+    as the Tblite Calculator plugin.
+    """
+    n_electrons = sum(int(z) for z in numbers) - int(charge)
+    unpaired = int(multiplicity) - 1
+    if multiplicity < 1 or unpaired > n_electrons or (n_electrons - unpaired) % 2:
+        raise ValueError(
+            f"Charge {charge:+d} with multiplicity {multiplicity} is impossible "
+            f"for this molecule ({n_electrons} electrons). Adjust the charge "
+            "or the multiplicity."
+        )
 
 
 def derive_charge_and_multiplicity(mol) -> tuple[int, int]:

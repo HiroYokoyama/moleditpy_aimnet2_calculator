@@ -117,7 +117,7 @@ def test_check_model_unsupported_element():
     with pytest.raises(ValueError, match="Fe"):
         core.check_model("aimnet2", [26, 6, 8], 0, 1)
     # Pd only in the Pd model, which drops As.
-    assert core.check_model("aimnet2-pd", [46, 6, 1], 0, 1)[0] == "aimnet2-pd"
+    assert core.check_model("aimnet2-pd", [46, 6, 1, 1], 0, 1)[0] == "aimnet2-pd"
     with pytest.raises(ValueError, match="As"):
         core.check_model("aimnet2-pd", [33, 1, 1, 1], 0, 1)
 
@@ -468,3 +468,17 @@ def test_real_charge_and_open_shell(aimnet_calc):
                                            aimnet_calc(mult=2, key=key),
                                            multiplicity=2, fmax=0.01))
     assert r["converged"]
+
+
+
+@pytest.mark.parametrize("charge, mult", [(0, 2), (1, 1), (0, 12), (0, 0)])
+def test_check_model_refuses_impossible_charge_and_multiplicity(charge, mult):
+    """Regression: a manually entered pair that no molecule can have (water,
+    10 electrons, as a doublet) was handed to the model unchecked."""
+    with pytest.raises(ValueError, match="impossible"):
+        core.check_model("aimnet2", [8, 1, 1], charge, mult)
+
+
+def test_check_model_accepts_possible_open_shell_pairs():
+    assert core.check_model("aimnet2", [8, 1, 1], 1, 2)[0]
+    assert core.check_model("aimnet2", [8, 1, 1], 0, 3)[0]
