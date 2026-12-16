@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-12-16
 
 - New results view, the same in the AIMNet2, OrbMol and Tblite Calculators:
   a summary panel with the energy on top, the other values in a labelled
