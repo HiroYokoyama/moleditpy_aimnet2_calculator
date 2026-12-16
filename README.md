@@ -96,5 +96,6 @@ licensed by their authors.
 
 ## Citation
 
-If you use AIMNet2 results, cite the AIMNet2 paper (Anstine, Zubatyuk and
-Isayev, *Chem. Sci.* 2025, doi:10.1039/D4SC08572H).
+If you use AIMNet2 results, please cite the AIMNet2 paper (Anstine,
+Zubatyuk and Isayev, *Chem. Sci.* 2025, doi:10.1039/D4SC08572H) along with
+this plugin: [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25275658.svg)](https://doi.org/10.5281/zenodo.25275658)

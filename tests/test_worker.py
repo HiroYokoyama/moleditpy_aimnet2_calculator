@@ -99,3 +99,27 @@ def test_unexpected_error_is_reported(qapp, monkeypatch):
 
     out = _run(_settings(), qapp, monkeypatch, boom)
     assert out["failed"] == ["model exploded"]
+
+
+@pytest.mark.parametrize("mode", ["singlepoint", "optimization", "frequencies", "opt_freq"])
+def test_cancel_during_model_load_is_honoured(qapp, monkeypatch, mode):
+    """Regression: Cancel pressed while the model was loading (or
+    downloading) was ignored, and a single point still reported a result."""
+    holder = {}
+
+    def loading_then_cancelled():
+        holder["worker"].cancel()
+        return EMT()
+
+    def fake(key, **kw):
+        return loading_then_cancelled()
+
+    monkeypatch.setattr(core, "make_calculator", fake)
+    w = CalculationWorker(*H2O, _settings(mode=mode))
+    holder["worker"] = w
+    results, failed = [], []
+    w.result_ready.connect(results.append)
+    w.failed.connect(failed.append)
+    w.run()
+    assert results == []
+    assert failed == ["Cancelled by user."]

@@ -62,6 +62,10 @@ class CalculationWorker(QThread):
                 s["model"], charge=s["charge"], multiplicity=s["multiplicity"],
                 device=s["device"], **s.get("backend_options", {}),
             )
+            # Loading (and on the first run downloading) the model is the
+            # slow part; a Cancel pressed meanwhile must not be ignored.
+            if self._cancelled:
+                raise core.CalculationCancelled("Cancelled by user.")
             common = dict(charge=s["charge"], multiplicity=s["multiplicity"])
             positions = self._positions
 
