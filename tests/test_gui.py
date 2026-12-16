@@ -118,7 +118,7 @@ def test_singlepoint_with_stub(qtbot, emt, warnings):
         dialog.backend_combos["member"].findData("ensemble"))
     _run(qtbot, dialog)
     assert emt[0]["key"] == "aimnet2" and emt[0]["member"] == "ensemble"
-    assert "Energy:" in dialog.txt_summary.toPlainText()
+    assert "Energy:" in dialog.summary.plain_text()
     assert dialog.tbl_atoms.rowCount() == 3
     assert dialog.tbl_atoms.item(0, 1).text() == "O"
     assert dialog.lbl_status.text() == "Done."
@@ -136,7 +136,7 @@ def test_optimization_writes_coordinates_back(qtbot, emt, warnings):
     dialog.spin_fmax.setValue(0.05)
     _run(qtbot, dialog)
     assert dialog.tbl_steps.rowCount() > 1
-    assert "converged" in dialog.txt_summary.toPlainText()
+    assert "converged" in dialog.summary.plain_text()
     after = mol.GetConformer().GetPositions()
     assert abs(after - before).max() > 1e-3
     assert ctx.checkpoints == 1 and ctx.refreshed == 1
@@ -152,9 +152,8 @@ def test_optimization_discarded_when_molecule_changes(qtbot, emt, warnings):
     _set_mode(dialog, "optimization")
     dialog._on_run()
     ctx.current_mol = _mol("CC")  # user loads another molecule meanwhile
-    with qtbot.waitSignal(dialog._worker.finished, timeout=TIMEOUT):
-        pass
-    qtbot.waitUntil(lambda: dialog._worker is None, timeout=5000)
+    # Not waitSignal(finished): a short run can finish before it connects.
+    qtbot.waitUntil(lambda: dialog._worker is None, timeout=TIMEOUT)
     assert ctx.checkpoints == 0
     assert warnings and "discarded" in warnings[0]
 
@@ -165,8 +164,8 @@ def test_opt_freq_fills_frequency_table(qtbot, emt, warnings):
     _set_mode(dialog, "opt_freq")
     dialog.spin_fmax.setValue(0.001)
     _run(qtbot, dialog)
-    assert dialog.tbl_freq.rowCount() == 3
-    text = dialog.txt_summary.toPlainText()
+    assert dialog.vibrations.table.rowCount() == 3
+    text = dialog.summary.plain_text()
     assert "Frequencies: 3 modes" in text and "Optimization:" in text
 
 
@@ -175,7 +174,7 @@ def test_frequencies_warn_away_from_minimum(qtbot, emt, warnings):
     qtbot.addWidget(dialog)
     _set_mode(dialog, "frequencies")
     _run(qtbot, dialog)
-    assert "not a stationary point" in dialog.txt_summary.toPlainText()
+    assert "not a stationary point" in dialog.summary.plain_text()
 
 
 def test_open_shell_switches_to_nse(qtbot, emt, warnings):
@@ -185,6 +184,60 @@ def test_open_shell_switches_to_nse(qtbot, emt, warnings):
     assert emt[0]["key"] == "aimnet2-nse" and emt[0]["multiplicity"] == 2
     assert dialog.spin_multiplicity.value() == 2
     assert "switched" in dialog.log_text.toPlainText()
+
+
+def test_results_view_after_opt_freq(qtbot, emt, warnings):
+    mol = _mol("O")
+    ctx = FakeContext(mol)
+    dialog = gui.CalculatorDialog(ctx)
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "opt_freq")
+    dialog.spin_fmax.setValue(0.001)
+    _run(qtbot, dialog)
+    assert dialog.conv_plot.steps and len(dialog.conv_plot.steps) == dialog.tbl_steps.rowCount()
+    assert dialog.conv_plot.threshold == pytest.approx(0.001)
+    assert dialog.tabs.currentWidget() is dialog.vibrations
+    rows = {row.label: row for row in dialog.summary.rows()}
+    assert rows["Optimization"].tone == "good"
+    assert dialog.summary.lbl_headline.text().endswith(" eV")
+    # The modes belong to the optimized geometry now shown in the editor.
+    panel = dialog.vibrations
+    panel.select_mode(0)
+    assert panel.animation_problem() is None
+    optimized = mol.GetConformer().GetPositions().copy()
+    panel.play()
+    panel._next_frame()
+    assert abs(mol.GetConformer().GetPositions() - optimized).max() > 1e-4
+    dialog.done(0)  # closing stops the animation and puts the atoms back
+    assert not panel.timer.isActive()
+    assert abs(mol.GetConformer().GetPositions() - optimized).max() < 1e-9
+
+
+def test_new_run_stops_the_animation_first(qtbot, emt, warnings):
+    mol = _mol("O")
+    dialog = gui.CalculatorDialog(FakeContext(mol))
+    qtbot.addWidget(dialog)
+    _set_mode(dialog, "frequencies")
+    _run(qtbot, dialog)
+    start = mol.GetConformer().GetPositions().copy()
+    dialog.vibrations.select_mode(1)
+    dialog.vibrations.play()
+    dialog.vibrations._next_frame()
+    _run(qtbot, dialog)  # reads the restored coordinates, not a frame
+    assert abs(mol.GetConformer().GetPositions() - start).max() < 1e-9
+    assert dialog.vibrations.table.rowCount() == 3
+
+
+def test_failed_run_is_shown_in_the_summary(qtbot, emt, warnings, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("model exploded")
+
+    monkeypatch.setattr(core, "run_singlepoint", boom)
+    dialog = gui.CalculatorDialog(FakeContext(_mol("O")))
+    qtbot.addWidget(dialog)
+    _run(qtbot, dialog)
+    assert "model exploded" in dialog.summary.plain_text()
+    assert dialog.summary.rows() == []
 
 
 def test_manual_charge_is_used(qtbot, emt, warnings):
