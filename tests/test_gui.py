@@ -152,9 +152,8 @@ def test_optimization_discarded_when_molecule_changes(qtbot, emt, warnings):
     _set_mode(dialog, "optimization")
     dialog._on_run()
     ctx.current_mol = _mol("CC")  # user loads another molecule meanwhile
-    with qtbot.waitSignal(dialog._worker.finished, timeout=TIMEOUT):
-        pass
-    qtbot.waitUntil(lambda: dialog._worker is None, timeout=5000)
+    # Not waitSignal(finished): a short run can finish before it connects.
+    qtbot.waitUntil(lambda: dialog._worker is None, timeout=TIMEOUT)
     assert ctx.checkpoints == 0
     assert warnings and "discarded" in warnings[0]
 
