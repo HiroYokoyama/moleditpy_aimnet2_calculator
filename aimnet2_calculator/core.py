@@ -127,7 +127,7 @@ def _resolve_device(device: str) -> str:
 def load_model(key: str, device: str = "auto", member: int = 0):
     """Load (and cache) the heavy part of a model.
 
-    The first call for a model downloads its weights (tens of MB) to the
+    The first call for a model downloads its weights (about 9 MB) to the
     AIMNet cache directory; later runs reuse both the file and this
     in-process object, so the second calculation starts immediately.
     """

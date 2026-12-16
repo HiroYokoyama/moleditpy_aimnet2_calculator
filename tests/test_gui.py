@@ -82,10 +82,10 @@ def warnings(monkeypatch):
 def _run(qtbot, dialog):
     dialog._on_run()
     assert dialog._worker is not None
-    worker = dialog._worker
-    with qtbot.waitSignal(worker.finished, timeout=TIMEOUT):
-        pass
-    qtbot.waitUntil(lambda: dialog._worker is None, timeout=5000)
+    # Waiting on worker.finished would race a worker that fails at once (it
+    # can finish before the wait connects); the dialog clears _worker when
+    # it handles finished, so wait on that instead.
+    qtbot.waitUntil(lambda: dialog._worker is None, timeout=TIMEOUT)
 
 
 def _set_mode(dialog, mode):
