@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 — 2026-12-16
+
+- Metadata release: re-released so Zenodo archives the plugin and issues a
+  DOI. No code or behaviour changes.
+
 ## 0.1.0 — 2026-12-16
 
 - New results view, the same in the AIMNet2, OrbMol and Tblite Calculators:
