@@ -44,6 +44,10 @@ The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
 - **Device:** CPU, CUDA, or automatic
 - **Summary:** the energy on top and the other results in a labelled grid,
   with warnings highlighted and a Copy button for plain text
+- **Saving:** Save plot (optimisation graph / IR spectrum as PNG, SVG or
+  CSV), Save GIF (the selected mode's animation, with an arrow scale
+  setting), and Save / Load results (a text report plus the run as plain
+  JSON, molecule included, shown again on load)
 - Calculations run on a background thread; the dialog stays responsive
 
 ![Vibrations tab](docs/frequencies.png)

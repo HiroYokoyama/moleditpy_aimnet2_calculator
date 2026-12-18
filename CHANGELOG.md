@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 — 2026-12-18
+
+- Dialog layout follows the Tblite Calculator: settings in a scrolling
+  left column (the wheel scrolls it instead of changing the field under
+  the mouse), summary and tabs on the right; long summary values wrap.
+- Save plot: the optimisation graph and the IR spectrum as PNG, SVG or
+  CSV. Save GIF: the selected mode's animation, with FPS / transparent
+  background / high-quality options; arrow scale setting.
+- Save results writes a text report (`.txt`) and the run as JSON
+  (`.json`, no custom extension); Load results shows a saved run again,
+  molecule included. Optimisation records Fmax per step.
+
 ## 0.1.3 — 2026-12-16
 
 - Fixed frequencies of nearly linear molecules losing a bending mode.
