@@ -29,6 +29,8 @@ INSTALL_HINT = 'pip install "aimnet[ase]"'
 _STANDARD_ELEMENTS = frozenset({1, 5, 6, 7, 8, 9, 14, 15, 16, 17, 33, 34, 35, 53})
 # The Pd model trades As for Pd.
 _PD_ELEMENTS = (_STANDARD_ELEMENTS - {33}) | {46}
+# The reaction model was trained on H, C, N and O only.
+_RXN_ELEMENTS = frozenset({1, 6, 7, 8})
 
 
 @dataclass(frozen=True)
@@ -62,8 +64,9 @@ MODELS: tuple[ModelSpec, ...] = (
         "Original B97-3c model, superseded by AIMNet2-2025. Closed shell.",
     ),
     ModelSpec(
-        "aimnet2-rxn", "AIMNet2-rxn (reactions)", _STANDARD_ELEMENTS, False, False,
-        "Bond breaking / transition-state regions. Neutral closed shell only.",
+        "aimnet2-rxn", "AIMNet2-rxn (reactions)", _RXN_ELEMENTS, False, False,
+        "Bond breaking / transition-state regions. H, C, N, O only; neutral "
+        "closed shell only.",
     ),
     ModelSpec(
         "aimnet2-pd", "AIMNet2-Pd (B97-3c, THF)", _PD_ELEMENTS, True, False,
@@ -72,9 +75,14 @@ MODELS: tuple[ModelSpec, ...] = (
 )
 MODELS_BY_KEY = {m.key: m for m in MODELS}
 DEFAULT_MODEL = "aimnet2"
-# Same reference (wB97M) family: a closed-shell run that turns out to be
-# open shell may switch to this model without changing the energy scale.
+# A closed-shell run that turns out to be open shell switches to this model.
+# Both were trained on wB97M-D3 data, but they are separate networks (aimnet
+# lists them as different families), so their energies must not be combined.
 OPEN_SHELL_FALLBACK = {"aimnet2": "aimnet2-nse"}
+ENERGY_SCALE_ADVICE = (
+    "For reaction, bond, ionization or attachment energies compute the "
+    "closed-shell species with AIMNet2-NSE too."
+)
 
 DEVICES = ("auto", "cpu", "cuda")
 
@@ -184,7 +192,7 @@ def check_model(key: str, numbers, charge: int, multiplicity: int) -> tuple[str,
             )
         notes.append(
             f"Multiplicity {multiplicity}: switched from {spec.label} to "
-            f"{MODELS_BY_KEY[fallback].label}."
+            f"{MODELS_BY_KEY[fallback].label}. {ENERGY_SCALE_ADVICE}"
         )
         spec = MODELS_BY_KEY[fallback]
 
@@ -241,6 +249,17 @@ def check_spin_state(numbers, charge: int, multiplicity: int) -> None:
         )
 
 
+def is_unchecked_xyz(mol) -> bool:
+    """True for a molecule MoleditPy loaded from XYZ without RDKit chemistry.
+
+    MoleditPy does this for d- and f-block metals and on request. Bonds come
+    from distances, there are no formal charges, and RDKit has not worked out
+    the hydrogen counts: asking for them raises an error. Every atom,
+    hydrogens included, came from the file, so no hydrogen is missing.
+    """
+    return bool(mol.HasProp("_xyz_skip_checks"))
+
+
 def derive_charge_and_multiplicity(mol) -> tuple[int, int]:
     """Total charge and spin multiplicity from an RDKit molecule.
 
@@ -253,9 +272,9 @@ def derive_charge_and_multiplicity(mol) -> tuple[int, int]:
 
     charge = Chem.GetFormalCharge(mol)
     unpaired = sum(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms())
-    n_electrons = sum(
-        atom.GetAtomicNum() + atom.GetTotalNumHs() for atom in mol.GetAtoms()
-    ) - charge
+    n_electrons = sum(atom.GetAtomicNum() for atom in mol.GetAtoms()) - charge
+    if not is_unchecked_xyz(mol):
+        n_electrons += sum(atom.GetTotalNumHs() for atom in mol.GetAtoms())
     if (n_electrons - unpaired) % 2 != 0:
         unpaired = unpaired + 1 if unpaired == 0 else unpaired - 1
     return charge, unpaired + 1
@@ -276,7 +295,9 @@ def extract_numbers_positions(mol) -> tuple[list[int], list[list[float]]]:
             "The molecule has no 3D coordinates.\n"
             "Use '3D Edit > Generate 3D Coordinates' first."
         )
-    missing_h = sum(atom.GetTotalNumHs() for atom in mol.GetAtoms())
+    missing_h = 0
+    if not is_unchecked_xyz(mol):
+        missing_h = sum(atom.GetTotalNumHs() for atom in mol.GetAtoms())
     if missing_h:
         raise ValueError(
             f"The molecule has {missing_h} hydrogen(s) with no 3D coordinates, "
@@ -432,9 +453,10 @@ def _numerical_hessian(atoms, delta, should_stop=None) -> np.ndarray:
 
 # An atom farther than this from the molecular axis makes the molecule
 # non-linear.  An absolute distance, not a ratio of singular values: an
-# optimizer leaves a linear molecule bent by a few thousandths of an
-# angstrom, and such a molecule must still get 3N-5 modes.
-LINEAR_TOLERANCE_ANGSTROM = 0.01
+# optimizer leaves a linear molecule slightly bent (a soft one such as
+# diacetylene by about 0.02 angstrom at a force of 0.01 eV/angstrom), and
+# such a molecule must still get 3N-5 modes.
+LINEAR_TOLERANCE_ANGSTROM = 0.05
 
 
 def _is_linear(positions, tol=LINEAR_TOLERANCE_ANGSTROM) -> bool:

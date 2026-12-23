@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.2.1 — 2026-12-23
+
+### Wrong results
+
+- An open-shell molecule run with the default model switches to AIMNet2-NSE,
+  a separately trained network, and only the log said so. The summary and
+  the report now say that energies of the two models must not be combined.
+  Recompute bond, ionization and attachment energies that mixed them, with
+  AIMNet2-NSE for the closed-shell species too.
+- A project, XYZ or input file saved while a vibration was playing contained
+  the displaced geometry (by up to the amplitude, 0.3 A by default). Play and
+  Save GIF now draw a copy. Save again any file written during Play.
+- Opening the molecule of a loaded run changed only the 3D structure: the 2D
+  drawing and the file name of the open project stayed, so the next save
+  wrote both structures into that project. It now opens as a new document,
+  after the usual question about unsaved changes. Check projects saved right
+  after loading a run of another molecule.
+- Load results took an isomer with the same element order (o- and m-xylene)
+  for the saved molecule and could put the coordinates on the wrong bonds.
+- A long linear molecule that was slightly bent (diacetylene) lost a bending
+  mode, which made the ZPE too low. Atoms up to 0.05 A off the axis (was
+  0.01) now count as linear. Repeat frequencies of linear molecules that
+  list 3N-6 instead of 3N-5 modes.
+
+### Fixed
+
+- Molecules loaded from XYZ without chemistry checks (any with palladium)
+  can be calculated; Run stopped with "Failed to read molecule". Such a file
+  gives no charge or spin, so Run shows the values and asks first.
+- AIMNet2-rxn is offered for H, C, N and O only, the elements it supports.
+- Loading results while a mode was playing put the old geometry back.
+- Save results asks before it replaces an existing `<name>.json`.
+
 ## 0.2.0 — 2026-12-18
 
 - Dialog layout follows the Tblite Calculator: settings in a scrolling
