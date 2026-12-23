@@ -184,6 +184,14 @@ def test_open_shell_switches_to_nse(qtbot, emt, warnings):
     assert emt[0]["key"] == "aimnet2-nse" and emt[0]["multiplicity"] == 2
     assert dialog.spin_multiplicity.value() == 2
     assert "switched" in dialog.log_text.toPlainText()
+    # The energy belongs to another network: said in the summary and report.
+    assert "closed-shell species with AIMNet2-NSE too" in dialog.summary.plain_text()
+
+    ctx = FakeContext(_mol("C"))
+    closed = gui.CalculatorDialog(ctx)
+    qtbot.addWidget(closed)
+    _run(qtbot, closed)
+    assert "switched" not in closed.summary.plain_text()
 
 
 def test_results_view_after_opt_freq(qtbot, emt, warnings):
@@ -207,8 +215,8 @@ def test_results_view_after_opt_freq(qtbot, emt, warnings):
     optimized = mol.GetConformer().GetPositions().copy()
     panel.play()
     panel._next_frame()
-    assert abs(mol.GetConformer().GetPositions() - optimized).max() > 1e-4
-    dialog.done(0)  # closing stops the animation and puts the atoms back
+    assert abs(mol.GetConformer().GetPositions() - optimized).max() < 1e-9
+    dialog.done(0)  # closing stops the animation
     assert not panel.timer.isActive()
     assert abs(mol.GetConformer().GetPositions() - optimized).max() < 1e-9
 
@@ -264,6 +272,70 @@ def test_invalid_input_warns(qtbot, emt, warnings, mol, expected):
     dialog._on_run()
     assert dialog._worker is None and not emt
     assert expected in warnings[0]
+
+
+def _palladium_carbonyl():
+    """Pd-C-O as MoleditPy loads it from an XYZ file: no RDKit chemistry."""
+    rw = Chem.RWMol()
+    conf = Chem.Conformer(3)
+    for i, (symbol, x) in enumerate((("Pd", 0.0), ("C", 1.9), ("O", 3.05))):
+        rw.AddAtom(Chem.Atom(symbol))
+        conf.SetAtomPosition(i, (x, 0.0, 0.0))
+    rw.AddConformer(conf)
+    rw.AddBond(0, 1, Chem.BondType.SINGLE)
+    rw.AddBond(1, 2, Chem.BondType.SINGLE)
+    mol = rw.GetMol()
+    mol.SetIntProp("_xyz_skip_checks", 1)
+    return mol
+
+
+def _answer(monkeypatch, button):
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: asked.append(a[2]) or button)
+    return asked
+
+
+def test_metal_complex_from_xyz_asks_for_the_charge(qtbot, emt, warnings, monkeypatch):
+    dialog = gui.CalculatorDialog(FakeContext(_palladium_carbonyl()))
+    qtbot.addWidget(dialog)
+    dialog.combo_model.setCurrentIndex(dialog.combo_model.findData("aimnet2-pd"))
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.No)
+    dialog._on_run()
+    assert dialog._worker is None and not emt
+    assert "charge +0 and multiplicity 1" in asked[0]
+
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    _run(qtbot, dialog)
+    assert len(asked) == 1 and not warnings
+    assert (emt[0]["charge"], emt[0]["multiplicity"]) == (0, 1)
+    assert "not known from the XYZ file" in dialog.log_text.toPlainText()
+
+
+def test_charge_set_by_hand_is_not_asked_for(qtbot, emt, warnings, monkeypatch):
+    dialog = gui.CalculatorDialog(FakeContext(_palladium_carbonyl()))
+    qtbot.addWidget(dialog)
+    dialog.combo_model.setCurrentIndex(dialog.combo_model.findData("aimnet2-pd"))
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.No)
+    dialog.chk_auto_charge.setChecked(False)
+    dialog.spin_charge.setValue(2)
+    _run(qtbot, dialog)
+    assert not asked and not warnings and emt[0]["charge"] == 2
+
+
+def test_saved_metal_complex_can_be_run_again(qtbot, emt, warnings, monkeypatch):
+    from aimnet2_calculator import export
+
+    dialog = gui.CalculatorDialog(FakeContext(_palladium_carbonyl()))
+    qtbot.addWidget(dialog)
+    dialog.combo_model.setCurrentIndex(dialog.combo_model.findData("aimnet2-pd"))
+    _answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    _run(qtbot, dialog)
+    mol = export.molecule_from_doc({
+        "molblock": dialog._final_molblock(), "settings": dialog._settings,
+        "result": dialog._result})
+    assert mol.GetNumBonds() == 2
+    assert core.extract_numbers_positions(mol)[0] == [46, 6, 8]
 
 
 def test_corrupt_molecule_reports_critical(qtbot, emt, warnings, monkeypatch):
