@@ -20,7 +20,8 @@ The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
   - AIMNet2-NSE (ωB97M) — radicals, triplets and other open-shell species
   - AIMNet2-2025 (B97-3c) — the recommended B97-3c model
   - AIMNet2-B97-3c — the original B97-3c model (legacy)
-  - AIMNet2-rxn — bond breaking and transition-state regions (neutral only)
+  - AIMNet2-rxn — bond breaking and transition-state regions (H, C, N and O
+    only, neutral only)
   - AIMNet2-Pd (B97-3c, implicit THF) — palladium chemistry
 - **Ensemble:** pick one of the four ensemble members of each model, or
   average all four
@@ -33,8 +34,8 @@ The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
 - **Frequencies:** analytic Hessian from AIMNet2, with translations and
   rotations projected out
 - **Vibrations:** pick a mode to see its displacement arrows in the 3D view,
-  or press Play to animate it; the editor's coordinates are put back when it
-  stops. The modes are also drawn as a stick spectrum with approximate IR
+  or press Play to animate a copy; the molecule in the editor does not move.
+  The modes are also drawn as a stick spectrum with approximate IR
   intensities from AIMNet2's atomic charges (point-charge dipole
   derivatives), a qualitative guide rather than a DFT IR spectrum
 - **Charge / spin:** read from the molecule (RDKit formal charge and radical
@@ -54,7 +55,8 @@ The OrbMol Calculator plugin has the same layout with OrbMol as the backend.
 
 ## Supported elements
 
-H, B, C, N, O, F, Si, P, S, Cl, As, Se, Br, I. AIMNet2-Pd swaps As for Pd.
+H, B, C, N, O, F, Si, P, S, Cl, As, Se, Br, I. AIMNet2-Pd swaps As for Pd;
+AIMNet2-rxn supports H, C, N and O only.
 No other metals: for metal complexes use the OrbMol Calculator.
 
 ## Requirements
@@ -84,8 +86,10 @@ one Python environment with these releases.
 
 ## Notes
 
-- Energies from different model families (ωB97M, B97-3c, rxn, Pd) are on
-  different reference scales: compare energies only within one model.
+- Energies from different model families (ωB97M-D3, NSE, B97-3c, B97-3c
+  2025, rxn, Pd) must not be combined: compare energies only within one model.
+  For a radical or ion computed with AIMNet2-NSE, compute the closed-shell
+  species with AIMNet2-NSE too.
 - Frequencies are meaningful only at a stationary point. The summary warns
   when the largest force is above 0.05 eV/Å; use "Optimization +
   frequencies" in that case.
